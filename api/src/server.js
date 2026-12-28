@@ -1,11 +1,45 @@
+
+require("dotenv").config();
+
 const express = require("express");
 const cors = require("cors");
 const bcrypt = require("bcryptjs");
+const jwt = require("jsonwebtoken");
+const { swaggerUi, swaggerDocument } = require("./swagger");
 
 const app = express();
 
 app.use(cors());
 app.use(express.json());
+// Documentação Swagger
+app.use("/api-docs", swaggerUi.serve, swaggerUi.setup(swaggerDocument));
+
+// ======================================
+// MIDDLEWARE DE AUTENTICAÇÃO JWT
+// ======================================
+
+function autenticarToken(req, res, next) {
+    const authHeader = req.headers["authorization"];
+
+    const token = authHeader && authHeader.split(" ")[1];
+
+    if (!token) {
+        return res.status(401).json({
+            erro: "Token de acesso não informado."
+        });
+    }
+
+    jwt.verify(token, process.env.JWT_SECRET, (erro, usuario) => {
+        if (erro) {
+            return res.status(403).json({
+                erro: "Token inválido ou expirado."
+            });
+        }
+
+        req.usuario = usuario;
+        next();
+    });
+}
 
 // ======================================
 // DADOS TEMPORÁRIOS DO SISTEMA
@@ -140,10 +174,23 @@ app.post("/api/pacientes", async (req, res) => {
 
         const { senha: senhaOculta, ...dadosPaciente } = novoPaciente;
 
-        res.status(201).json({
-            mensagem: "Paciente cadastrado com sucesso!",
-            paciente: dadosPaciente
-        });
+// Gerar token JWT após o cadastro
+const token = jwt.sign(
+    {
+        id: novoPaciente.id,
+        email: novoPaciente.email
+    },
+    process.env.JWT_SECRET,
+    {
+        expiresIn: process.env.JWT_EXPIRES_IN || "1d"
+    }
+);
+
+res.status(201).json({
+    mensagem: "Paciente cadastrado com sucesso!",
+    token: token,
+    paciente: dadosPaciente
+});
 
     } catch (erro) {
         res.status(500).json({
@@ -192,10 +239,23 @@ app.post("/api/auth/login", async (req, res) => {
 
         const { senha: senhaOculta, ...dadosPaciente } = paciente;
 
-        res.json({
-            mensagem: "Login realizado com sucesso!",
-            paciente: dadosPaciente
-        });
+// Gerar token de autenticação
+const token = jwt.sign(
+    {
+        id: paciente.id,
+        email: paciente.email
+    },
+    process.env.JWT_SECRET,
+    {
+        expiresIn: process.env.JWT_EXPIRES_IN || "1d"
+    }
+);
+
+res.json({
+    mensagem: "Login realizado com sucesso!",
+    token: token,
+    paciente: dadosPaciente
+});
 
     } catch (erro) {
         res.status(500).json({
@@ -230,7 +290,7 @@ app.get("/api/datas", (req, res) => {
 // CONSULTAR AGENDAMENTOS
 // ======================================
 
-app.get("/api/agendamentos", (req, res) => {
+app.get("/api/agendamentos", autenticarToken, (req, res) => {
     res.json(agendamentos);
 });
 
@@ -238,7 +298,7 @@ app.get("/api/agendamentos", (req, res) => {
 // CRIAR AGENDAMENTO
 // ======================================
 
-app.post("/api/agendamentos", (req, res) => {
+app.post("/api/agendamentos", autenticarToken, (req, res) => {
     const { paciente, data, horario } = req.body;
 
     // Validar campos obrigatórios
@@ -319,7 +379,7 @@ app.post("/api/agendamentos", (req, res) => {
 // CONSULTAR RELATÓRIOS
 // ======================================
 
-app.get("/api/relatorios", (req, res) => {
+app.get("/api/relatorios", autenticarToken, (req, res) => {
     const totalConsultas = agendamentos.length;
 
     const confirmadas = agendamentos.filter(
